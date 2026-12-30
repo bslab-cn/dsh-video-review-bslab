@@ -1,0 +1,83 @@
+{
+  "name": "dsh-video-review-bslab",
+  "version": "0.1.0",
+  "description": "DSH 视频精审与语音打点插件（BSLab）：直连 Range 206 流媒体、帧级画笔与红框批注、语音转写、双版对比、响度体检、修音与色彩 LUT 匹配、返修单导出及原生 AI 工具。",
+  "type": "module",
+  "license": "MIT",
+  "author": "BSLab <https://bslab.cn>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bslab-cn/dsh-video-review-bslab.git"
+  },
+  "homepage": "https://github.com/bslab-cn/dsh-video-review-bslab#readme",
+  "bugs": {
+    "url": "https://github.com/bslab-cn/dsh-video-review-bslab/issues"
+  },
+  "icon": "./assets/icon.svg",
+  "main": "./index.js",
+  "exports": {
+    ".": {
+      "import": "./index.js",
+      "default": "./index.js"
+    },
+    "./client": "./client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json",
+    "./icon": "./assets/icon.svg",
+    "./icon.svg": "./assets/icon.svg"
+  },
+  "files": [
+    "index.js",
+    "stream-server.js",
+    "client.js",
+    "cordis.patch.yml",
+    "assets/",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "bslab",
+    "video-review",
+    "video-annotation",
+    "range-stream",
+    "loudness",
+    "lut",
+    "视频审片",
+    "语音打点",
+    "帧级批注",
+    "返修单"
+  ],
+  "engines": {
+    "dsh": ">=0.2.2-rc.5"
+  },
+  "dsh": {
+    "icon": "./assets/icon.svg",
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "slots"
+      ],
+      "platform": "web"
+    }
+  },
+  "scripts": {
+    "test": "node --test ./test.mjs ./client.test.mjs"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*",
+    "react": "^18.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    }
+  }
+}

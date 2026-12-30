@@ -1,0 +1,5 @@
+- insert:
+    - id: video-review
+      name: "dsh-video-review-bslab"
+      config:
+        enabled: true
