@@ -1519,6 +1519,7 @@ export function createVideoReviewRuntime({
     toolGetReviewState,
     getActiveClientState: () => ({ ...activeClientState }),
     getSseClientCount: () => sseClients.size,
+    listVideos: (trackFilter = "") => scanVideos(trackFilter),
     dispose,
   };
 }
@@ -1576,9 +1577,13 @@ export function apply(ctx, config = {}) {
     ctx,
     videoBaseRoot: config?.videoBaseRoot || process.env.DSH_VIDEO_BASE_ROOT || DEFAULT_VIDEO_BASE_ROOT,
   });
+  globalThis.__DSH_VIDEO_REVIEW_RUNTIME__ = runtime;
 
   if (typeof ctx?.effect === "function") {
     ctx.effect(() => () => {
+      if (globalThis.__DSH_VIDEO_REVIEW_RUNTIME__ === runtime) {
+        delete globalThis.__DSH_VIDEO_REVIEW_RUNTIME__;
+      }
       void runtime.dispose();
     });
   }
