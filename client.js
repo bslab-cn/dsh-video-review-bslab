@@ -31,7 +31,8 @@ window.__ModuleLoader__.load({
       { id: "eraser", label: "擦", title: "橡皮擦（拖过即可擦掉图形，任意工具下右键也可单条删除）" },
     ];
 
-    const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+    const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+    const SEEK_STEPS = [1, 2, 5, 10, 15, 30];
 
     const SAFE_ZONES = {
       off: null,
@@ -97,6 +98,7 @@ window.__ModuleLoader__.load({
       safeZone: "off",
       color: "#ff3b30",
       tool: "rect",
+      seekStep: 5,
     });
 
     // ---- Pure Helpers (exported for unit testing) ----
@@ -120,6 +122,48 @@ window.__ModuleLoader__.load({
       const s = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
       const frame = Math.round(s * safeFps);
       return `${formatTimecode(s)} · F${frame}`;
+    }
+
+    function formatShortTime(seconds) {
+      const s = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+      const totalTenths = Math.round(s * 10);
+      const mins = Math.floor(totalTenths / 600);
+      const secs = Math.floor((totalTenths % 600) / 10);
+      const tenths = totalTenths % 10;
+      return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${tenths}`;
+    }
+
+    function computeSeekTarget(currentTime, deltaSeconds, duration) {
+      const cur = Number.isFinite(currentTime) && currentTime > 0 ? currentTime : 0;
+      const delta = Number.isFinite(deltaSeconds) ? deltaSeconds : 0;
+      const maxDur = Number.isFinite(duration) && duration > 0 ? duration : null;
+      const raw = cur + delta;
+      if (maxDur != null) return clamp(raw, 0, maxDur);
+      return Math.max(0, raw);
+    }
+
+    function stepPlaybackRate(currentRate, direction, speeds = SPEEDS) {
+      if (!Array.isArray(speeds) || !speeds.length) return 1;
+      const cur = Number.isFinite(currentRate) ? currentRate : 1;
+      let nearestIdx = 0;
+      let bestDiff = Infinity;
+      for (let i = 0; i < speeds.length; i++) {
+        const diff = Math.abs(speeds[i] - cur);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          nearestIdx = i;
+        }
+      }
+      const step = direction > 0 ? 1 : direction < 0 ? -1 : 0;
+      return speeds[clamp(nearestIdx + step, 0, speeds.length - 1)];
+    }
+
+    function formatSeekHud(deltaSeconds, targetSeconds) {
+      const d = Number.isFinite(deltaSeconds) ? deltaSeconds : 0;
+      const abs = Math.abs(d);
+      const absLabel = Math.abs(abs - Math.round(abs)) < 0.05 ? `${Math.round(abs)}s` : `${abs.toFixed(1)}s`;
+      const prefix = d < 0 ? `⏪ -${absLabel}` : d > 0 ? `⏩ +${absLabel}` : "⏱";
+      return `${prefix} · ${formatShortTime(targetSeconds)}`;
     }
 
     function getSafeZoneRects(mode, box) {
@@ -438,6 +482,7 @@ window.__ModuleLoader__.load({
           safeZone: Object.prototype.hasOwnProperty.call(SAFE_ZONES, parsed?.safeZone) ? parsed.safeZone : DEFAULT_PREFS.safeZone,
           color: typeof parsed?.color === "string" ? parsed.color : DEFAULT_PREFS.color,
           tool: TOOLS.some((t) => t.id === parsed?.tool) ? parsed.tool : DEFAULT_PREFS.tool,
+          seekStep: SEEK_STEPS.includes(Number(parsed?.seekStep)) ? Number(parsed.seekStep) : DEFAULT_PREFS.seekStep,
         };
       } catch {
         return { ...DEFAULT_PREFS };
@@ -835,6 +880,9 @@ window.__ModuleLoader__.load({
   border-color: rgba(16, 185, 129, 0.72);
   color: #d1fae5;
 }
+.dvr-btn--seek {
+  font-variant-numeric: tabular-nums;
+}
 .dvr-row {
   display: flex;
   align-items: center;
@@ -911,6 +959,47 @@ window.__ModuleLoader__.load({
   height: 6px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.16);
+  transition: height 0.12s ease;
+}
+.dvr-scrub-wrap:hover .dvr-scrub-track {
+  height: 8px;
+}
+.dvr-scrub-tip {
+  position: absolute;
+  bottom: 18px;
+  transform: translateX(-50%);
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(15, 16, 22, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #f4f4f5;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 25;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+}
+.dvr-seek-hud {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(15, 16, 22, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  pointer-events: none;
+  z-index: 22;
+  white-space: nowrap;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
 }
 .dvr-scrub-io {
   position: absolute;
@@ -951,8 +1040,12 @@ window.__ModuleLoader__.load({
 .dvr-timecode {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   color: #e4e4e7;
-  min-width: 124px;
+  white-space: nowrap;
+}
+.dvr-timecode-dur {
+  color: #a1a1aa;
 }
 .dvr-body {
   display: flex;
@@ -1382,6 +1475,8 @@ window.__ModuleLoader__.load({
         const [lutRefPath, setLutRefPath] = useState("");
         const [recording, setRecording] = useState(false);
         const [recSeconds, setRecSeconds] = useState(0);
+        const [seekHud, setSeekHud] = useState("");
+        const [hoverScrub, setHoverScrub] = useState(null);
 
         const rootRef = useRef(null);
         const stageRef = useRef(null);
@@ -1393,16 +1488,105 @@ window.__ModuleLoader__.load({
         const pendingSeekRef = useRef(null);
         const lastVideoPathRef = useRef(sharedState.videoPath || "");
         const toastTimerRef = useRef(null);
+        const seekHudTimerRef = useRef(null);
+        const holdSeekRef = useRef(null);
         const audioRecRef = useRef(null);
         const recTimerRef = useRef(null);
 
         const activeVideoPath = shared.activeSlot === "B" && shared.comparePath ? shared.comparePath : shared.videoPath;
+        const seekStep = SEEK_STEPS.includes(Number(prefs.seekStep)) ? Number(prefs.seekStep) : DEFAULT_PREFS.seekStep;
 
         const notify = useCallback((msg) => {
           setToast(msg);
           if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
           toastTimerRef.current = setTimeout(() => setToast(""), 2800);
         }, []);
+
+        const flashSeekHud = useCallback((msg) => {
+          setSeekHud(msg);
+          if (seekHudTimerRef.current) clearTimeout(seekHudTimerRef.current);
+          seekHudTimerRef.current = setTimeout(() => setSeekHud(""), 750);
+        }, []);
+
+        const seekTo = useCallback((targetSeconds, { pause = false, hudLabel = "" } = {}) => {
+          const v = videoRef.current;
+          if (!v) return null;
+          const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : duration;
+          const nextT = computeSeekTarget(targetSeconds, 0, dur);
+          if (pause && !v.paused) v.pause();
+          v.currentTime = nextT;
+          setCurrentTime(nextT);
+          if (hudLabel) flashSeekHud(hudLabel);
+          return nextT;
+        }, [duration, flashSeekHud]);
+
+        const seekBy = useCallback((deltaSeconds, { pause = false, showHud = true } = {}) => {
+          const v = videoRef.current;
+          if (!v) return null;
+          const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : duration;
+          const baseT = Number.isFinite(v.currentTime) ? v.currentTime : currentTime;
+          const nextT = computeSeekTarget(baseT, deltaSeconds, dur);
+          if (pause && !v.paused) v.pause();
+          v.currentTime = nextT;
+          setCurrentTime(nextT);
+          if (showHud) flashSeekHud(formatSeekHud(deltaSeconds, nextT));
+          return nextT;
+        }, [currentTime, duration, flashSeekHud]);
+
+        const changePlaybackRate = useCallback((nextRate, showHud = true) => {
+          const r = Number(nextRate) || 1;
+          setPlaybackRate(r);
+          if (videoRef.current) videoRef.current.playbackRate = r;
+          if (showHud) flashSeekHud(`⚡ 倍速 ${r}x`);
+        }, [flashSeekHud]);
+
+        const stopHoldSeek = useCallback(() => {
+          const hState = holdSeekRef.current;
+          if (!hState) return;
+          if (hState.delayTimer) clearTimeout(hState.delayTimer);
+          if (hState.repeatTimer) clearInterval(hState.repeatTimer);
+          if (hState.captureEl && hState.pointerId != null) {
+            try { hState.captureEl.releasePointerCapture?.(hState.pointerId); } catch {}
+          }
+          holdSeekRef.current = null;
+        }, []);
+
+        const startHoldSeek = useCallback((direction, e) => {
+          if (e.button !== 0 || !activeVideoPath) return;
+          e.preventDefault();
+          stopHoldSeek();
+          const v = videoRef.current;
+          if (!v) return;
+          const step = direction * seekStep;
+          const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : duration;
+          const startT = Number.isFinite(v.currentTime) ? v.currentTime : currentTime;
+          const firstT = computeSeekTarget(startT, step, dur);
+          const state = {
+            cursorTime: firstT,
+            accumDelta: firstT - startT,
+            delayTimer: null,
+            repeatTimer: null,
+            pointerId: e.pointerId,
+            captureEl: e.currentTarget,
+          };
+          holdSeekRef.current = state;
+          try { e.currentTarget.setPointerCapture?.(e.pointerId); } catch {}
+          seekTo(firstT, { hudLabel: formatSeekHud(step, firstT) });
+
+          state.delayTimer = setTimeout(() => {
+            state.repeatTimer = setInterval(() => {
+              const vid = videoRef.current;
+              if (!vid || holdSeekRef.current !== state) return;
+              const liveDur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : duration;
+              const nextT = computeSeekTarget(state.cursorTime, step, liveDur);
+              const moved = nextT - state.cursorTime;
+              if (Math.abs(moved) < 1e-6) return;
+              state.cursorTime = nextT;
+              state.accumDelta += moved;
+              seekTo(nextT, { hudLabel: formatSeekHud(state.accumDelta, nextT) });
+            }, 150);
+          }, 320);
+        }, [activeVideoPath, currentTime, duration, seekStep, seekTo, stopHoldSeek]);
 
         const updatePrefs = useCallback((patch) => {
           setPrefs((prev) => {
@@ -1464,7 +1648,10 @@ window.__ModuleLoader__.load({
           setShowLutBox(false);
           setShowPathBox(false);
           setLutRefPath("");
-        }, [shared.videoPath, shared.note, shared.inTime, shared.outTime]);
+          setSeekHud("");
+          setHoverScrub(null);
+          stopHoldSeek();
+        }, [shared.videoPath, shared.note, shared.inTime, shared.outTime, stopHoldSeek]);
 
         useEffect(() => {
           if (shared.note) setComment(shared.note);
@@ -1666,33 +1853,55 @@ window.__ModuleLoader__.load({
             }
             const v = videoRef.current;
             if (!v) return;
+            if (e.metaKey || e.ctrlKey) return;
+            const lower = e.key.toLowerCase();
             if (e.code === "Space") {
               e.preventDefault();
               if (v.paused) v.play().catch(() => {});
               else v.pause();
             } else if (e.key === "ArrowLeft") {
               e.preventDefault();
-              v.pause();
-              v.currentTime = Math.max(0, v.currentTime - 1 / videoFps);
+              if (e.shiftKey) seekBy(-seekStep);
+              else if (e.altKey) seekBy(-1);
+              else seekBy(-1 / videoFps, { pause: true, showHud: false });
             } else if (e.key === "ArrowRight") {
               e.preventDefault();
-              v.pause();
-              v.currentTime = Math.min(v.duration || 0, v.currentTime + 1 / videoFps);
-            } else if (e.key.toLowerCase() === "j") {
+              if (e.shiftKey) seekBy(seekStep);
+              else if (e.altKey) seekBy(1);
+              else seekBy(1 / videoFps, { pause: true, showHud: false });
+            } else if (e.key === ",") {
+              e.preventDefault();
+              seekBy(-1 / videoFps, { pause: true, showHud: false });
+            } else if (e.key === ".") {
+              e.preventDefault();
+              seekBy(1 / videoFps, { pause: true, showHud: false });
+            } else if (lower === "j") {
+              e.preventDefault();
+              seekBy(-seekStep);
+            } else if (lower === "k") {
               e.preventDefault();
               v.pause();
-              v.currentTime = Math.max(0, v.currentTime - 2);
-            } else if (e.key.toLowerCase() === "k") {
+            } else if (lower === "l") {
               e.preventDefault();
-              v.pause();
-            } else if (e.key.toLowerCase() === "l") {
+              seekBy(seekStep);
+            } else if (e.key === "[") {
               e.preventDefault();
-              v.currentTime = Math.min(v.duration || 0, v.currentTime + 2);
-            } else if (e.key.toLowerCase() === "i") {
+              changePlaybackRate(stepPlaybackRate(playbackRate, -1));
+            } else if (e.key === "]") {
+              e.preventDefault();
+              changePlaybackRate(stepPlaybackRate(playbackRate, 1));
+            } else if (e.key === "Home") {
+              e.preventDefault();
+              seekTo(0, { hudLabel: "⏮ 回到开头 · 00:00.0" });
+            } else if (e.key === "End") {
+              e.preventDefault();
+              const endDur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : duration;
+              if (endDur > 0) seekTo(endDur, { hudLabel: `⏭ 跳至结尾 · ${formatShortTime(endDur)}` });
+            } else if (lower === "i") {
               e.preventDefault();
               setInTime(v.currentTime);
               notify(`入点已设为 ${formatTimecode(v.currentTime)}`);
-            } else if (e.key.toLowerCase() === "o") {
+            } else if (lower === "o") {
               e.preventDefault();
               setOutTime(v.currentTime);
               notify(`出点已设为 ${formatTimecode(v.currentTime)}`);
@@ -1700,7 +1909,7 @@ window.__ModuleLoader__.load({
           };
           window.addEventListener("keydown", onKey);
           return () => window.removeEventListener("keydown", onKey);
-        }, [shared.open, prefs.dockMode, videoFps, shapes.length, notify]);
+        }, [shared.open, prefs.dockMode, videoFps, seekStep, playbackRate, duration, shapes.length, seekBy, seekTo, changePlaybackRate, notify]);
 
         // Canvas pointer drawing & erasing
         const pointerToNorm = (e) => {
@@ -1979,14 +2188,19 @@ window.__ModuleLoader__.load({
           }
         }, [recording, stopRecording, notify]);
 
-        // Cleanup recording on unmount
+        // Cleanup recording & seek timers on unmount
         useEffect(() => {
+          const onBlur = () => stopHoldSeek();
+          window.addEventListener("blur", onBlur);
           return () => {
+            window.removeEventListener("blur", onBlur);
+            stopHoldSeek();
             if (recTimerRef.current) clearInterval(recTimerRef.current);
             if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+            if (seekHudTimerRef.current) clearTimeout(seekHudTimerRef.current);
             try { audioRecRef.current?.stream?.getTracks?.().forEach((t) => t.stop()); } catch {}
           };
-        }, []);
+        }, [stopHoldSeek]);
 
         // Switch A/B slot aligned to exact millisecond timestamp
         const switchSlot = (slot) => {
@@ -2224,14 +2438,20 @@ window.__ModuleLoader__.load({
           }
         };
 
-        const seekByPointer = (el, clientX) => {
-          const v = videoRef.current;
-          if (!v || !duration) return;
+        const getScrubPosition = (el, clientX) => {
+          if (!el || !duration) return null;
           const rect = el.getBoundingClientRect();
           const ratio = clamp((clientX - rect.left) / Math.max(1, rect.width), 0, 1);
-          const target = ratio * duration;
-          v.currentTime = target;
-          setCurrentTime(target);
+          return { pct: ratio * 100, time: ratio * duration };
+        };
+
+        const seekByPointer = (el, clientX) => {
+          const v = videoRef.current;
+          const pos = getScrubPosition(el, clientX);
+          if (!v || !pos) return;
+          v.currentTime = pos.time;
+          setCurrentTime(pos.time);
+          setHoverScrub(pos);
         };
 
         const onScrubPointerDown = (e) => {
@@ -2243,6 +2463,8 @@ window.__ModuleLoader__.load({
         };
 
         const onScrubPointerMove = (e) => {
+          const pos = getScrubPosition(e.currentTarget, e.clientX);
+          if (pos) setHoverScrub(pos);
           if (!scrubRef.current) return;
           seekByPointer(e.currentTarget, e.clientX);
         };
@@ -2250,7 +2472,19 @@ window.__ModuleLoader__.load({
         const onScrubPointerUp = (e) => {
           if (!scrubRef.current) return;
           scrubRef.current = false;
-          e.currentTarget.releasePointerCapture?.(e.pointerId);
+          try { e.currentTarget.releasePointerCapture?.(e.pointerId); } catch {}
+          if (e.type === "pointercancel") {
+            setHoverScrub(null);
+            return;
+          }
+          const rect = e.currentTarget?.getBoundingClientRect?.();
+          if (rect && (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom)) {
+            setHoverScrub(null);
+          }
+        };
+
+        const onScrubPointerLeave = () => {
+          if (!scrubRef.current) setHoverScrub(null);
         };
 
         if (!shared.open) return null;
@@ -2446,8 +2680,13 @@ window.__ModuleLoader__.load({
                     }
                     setCurrentTime(v.currentTime);
                   },
+                  onSeeked: (e) => {
+                    setCurrentTime(e.currentTarget.currentTime);
+                    redrawCanvas();
+                  },
                   onPlay: () => setIsPlaying(true),
                   onPause: () => setIsPlaying(false),
+                  onEnded: () => setIsPlaying(false),
                 })
               : h(
                   "div",
@@ -2463,6 +2702,7 @@ window.__ModuleLoader__.load({
               onPointerUp: onCanvasPointerUp,
               onContextMenu: onCanvasContextMenu,
             }),
+            seekHud && h("div", { className: "dvr-seek-hud" }, seekHud),
           ),
           // Playback & Draw Controls
           h(
@@ -2477,7 +2717,13 @@ window.__ModuleLoader__.load({
                 onPointerMove: onScrubPointerMove,
                 onPointerUp: onScrubPointerUp,
                 onPointerCancel: onScrubPointerUp,
+                onPointerLeave: onScrubPointerLeave,
               },
+              hoverScrub && duration > 0 && h(
+                "div",
+                { className: "dvr-scrub-tip", style: { left: `${clamp(hoverScrub.pct, 8, 92)}%` } },
+                formatShortTime(hoverScrub.time),
+              ),
               h(
                 "div",
                 { className: "dvr-scrub-track" },
@@ -2513,10 +2759,62 @@ window.__ModuleLoader__.load({
               h(
                 "div",
                 { className: "dvr-row" },
-                h("button", { type: "button", className: "dvr-btn", onClick: () => { const v = videoRef.current; if (v) { if (v.paused) v.play().catch(() => {}); else v.pause(); } } }, isPlaying ? "⏸" : "▶"),
-                h("button", { type: "button", className: "dvr-btn", title: "退一帧 (←)", onClick: () => { const v = videoRef.current; if (v) { v.pause(); v.currentTime = Math.max(0, v.currentTime - 1 / videoFps); } } }, "◀|"),
-                h("button", { type: "button", className: "dvr-btn", title: "进一帧 (→)", onClick: () => { const v = videoRef.current; if (v) { v.pause(); v.currentTime = Math.min(v.duration || 0, v.currentTime + 1 / videoFps); } } }, "|▶"),
-                h("span", { className: "dvr-timecode" }, formatTimecodeWithFrame(currentTime, videoFps)),
+                h("button", {
+                  type: "button",
+                  className: "dvr-btn dvr-btn--seek",
+                  disabled: !activeVideoPath,
+                  title: `快退 ${seekStep} 秒（按住可连退 · 快捷键 J / Shift+←，Alt+← 退 1s）`,
+                  onPointerDown: (e) => startHoldSeek(-1, e),
+                  onPointerUp: stopHoldSeek,
+                  onPointerCancel: stopHoldSeek,
+                  onLostPointerCapture: stopHoldSeek,
+                  onClick: (e) => {
+                    if (e && e.detail > 0) return;
+                    seekBy(-seekStep);
+                  },
+                }, `⏪ -${seekStep}s`),
+                h("button", {
+                  type: "button",
+                  className: "dvr-btn",
+                  disabled: !activeVideoPath,
+                  title: "退一帧 (← 或 ,)",
+                  onClick: () => seekBy(-1 / videoFps, { pause: true, showHud: false }),
+                }, "◀|"),
+                h("button", {
+                  type: "button",
+                  className: "dvr-btn",
+                  disabled: !activeVideoPath,
+                  title: "播放 / 暂停 (Space)",
+                  onClick: () => { const v = videoRef.current; if (v) { if (v.paused) v.play().catch(() => {}); else v.pause(); } },
+                }, isPlaying ? "⏸" : "▶"),
+                h("button", {
+                  type: "button",
+                  className: "dvr-btn",
+                  disabled: !activeVideoPath,
+                  title: "进一帧 (→ 或 .)",
+                  onClick: () => seekBy(1 / videoFps, { pause: true, showHud: false }),
+                }, "|▶"),
+                h("button", {
+                  type: "button",
+                  className: "dvr-btn dvr-btn--seek",
+                  disabled: !activeVideoPath,
+                  title: `快进 ${seekStep} 秒（按住可连进 · 快捷键 L / Shift+→，Alt+→ 进 1s）`,
+                  onPointerDown: (e) => startHoldSeek(1, e),
+                  onPointerUp: stopHoldSeek,
+                  onPointerCancel: stopHoldSeek,
+                  onLostPointerCapture: stopHoldSeek,
+                  onClick: (e) => {
+                    if (e && e.detail > 0) return;
+                    seekBy(seekStep);
+                  },
+                }, `+${seekStep}s ⏩`),
+                h(
+                  "span",
+                  { className: "dvr-timecode" },
+                  formatTimecode(currentTime),
+                  duration > 0 && h("span", { className: "dvr-timecode-dur" }, ` / ${formatShortTime(duration)}`),
+                  ` · F${Math.round(Math.max(0, currentTime) * (Number.isFinite(videoFps) && videoFps > 0 ? videoFps : DEFAULT_FPS))}`,
+                ),
                 h("button", { type: "button", className: `dvr-btn ${Number.isFinite(inTime) ? "dvr-btn--active" : ""}`, title: "设入点 (I)", onClick: () => setInTime(currentTime) }, Number.isFinite(inTime) ? `I:${formatTimecode(inTime).slice(0, 5)}` : "I"),
                 h("button", { type: "button", className: `dvr-btn ${Number.isFinite(outTime) ? "dvr-btn--active" : ""}`, title: "设出点 (O)", onClick: () => setOutTime(currentTime) }, Number.isFinite(outTime) ? `O:${formatTimecode(outTime).slice(0, 5)}` : "O"),
                 h("button", { type: "button", className: `dvr-btn ${loopIO ? "dvr-btn--active" : ""}`, title: "循环播放 I-O 区间", onClick: () => setLoopIO((x) => !x) }, "🔁"),
@@ -2525,18 +2823,32 @@ window.__ModuleLoader__.load({
                   : null,
               ),
               h(
-                "select",
-                {
-                  className: "dvr-select",
-                  title: "倍速",
-                  value: String(playbackRate),
-                  onChange: (e) => {
-                    const r = Number(e.target.value) || 1;
-                    setPlaybackRate(r);
-                    if (videoRef.current) videoRef.current.playbackRate = r;
+                "div",
+                { className: "dvr-row" },
+                h(
+                  "select",
+                  {
+                    className: "dvr-select",
+                    title: "快进/快退步长",
+                    value: String(seekStep),
+                    onChange: (e) => {
+                      const step = Number(e.target.value) || DEFAULT_PREFS.seekStep;
+                      updatePrefs({ seekStep: step });
+                      notify(`快进/快退步长：${step}s`);
+                    },
                   },
-                },
-                SPEEDS.map((s) => h("option", { key: s, value: String(s) }, `${s}x`)),
+                  SEEK_STEPS.map((s) => h("option", { key: s, value: String(s) }, `±${s}s`)),
+                ),
+                h(
+                  "select",
+                  {
+                    className: "dvr-select",
+                    title: "播放倍速（快捷键 [ 降速 / ] 提速）",
+                    value: String(playbackRate),
+                    onChange: (e) => changePlaybackRate(Number(e.target.value) || 1, false),
+                  },
+                  SPEEDS.map((s) => h("option", { key: s, value: String(s) }, `${s}x`)),
+                ),
               ),
             ),
             // Draw toolbar
@@ -2765,6 +3077,12 @@ window.__ModuleLoader__.load({
     exports.apply = apply;
     exports.formatTimecode = formatTimecode;
     exports.formatTimecodeWithFrame = formatTimecodeWithFrame;
+    exports.formatShortTime = formatShortTime;
+    exports.computeSeekTarget = computeSeekTarget;
+    exports.stepPlaybackRate = stepPlaybackRate;
+    exports.formatSeekHud = formatSeekHud;
+    exports.SPEEDS = SPEEDS;
+    exports.SEEK_STEPS = SEEK_STEPS;
     exports.getSafeZoneRects = getSafeZoneRects;
     exports.computeContainedRect = computeContainedRect;
     exports.computeNormalizedBox = computeNormalizedBox;

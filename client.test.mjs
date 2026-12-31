@@ -283,3 +283,219 @@ test("client.js and quick-dispatch prompts contain no hardcoded outdated model n
   const voice = mod.buildQuickDispatchPrompt("voice_auto", { videoPath: "/tmp/a.mp4", currentTime: 1 });
   assert.match(voice, /动态择优/);
 });
+
+test("computeSeekTarget clamps fast-forward and rewind cleanly within video duration", () => {
+  assert.equal(mod.computeSeekTarget(10, 5, 60), 15);
+  assert.equal(mod.computeSeekTarget(10, -5, 60), 5);
+  assert.equal(mod.computeSeekTarget(2, -5, 60), 0);
+  assert.equal(mod.computeSeekTarget(58, 5, 60), 60);
+  assert.equal(mod.computeSeekTarget(60, -5, 60), 55);
+  assert.equal(mod.computeSeekTarget(NaN, 5, 60), 5);
+  assert.equal(mod.computeSeekTarget(5, -10, 0), 0);
+  assert.equal(mod.computeSeekTarget(5, 10, 0), 15);
+});
+
+test("stepPlaybackRate steps cleanly across 0.25x-4x speed presets", () => {
+  assert.deepEqual([...mod.SPEEDS], [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4]);
+  assert.deepEqual([...mod.SEEK_STEPS], [1, 2, 5, 10, 15, 30]);
+  assert.equal(mod.stepPlaybackRate(1, 1), 1.25);
+  assert.equal(mod.stepPlaybackRate(1, -1), 0.75);
+  assert.equal(mod.stepPlaybackRate(2, 1), 3);
+  assert.equal(mod.stepPlaybackRate(3, 1), 4);
+  assert.equal(mod.stepPlaybackRate(4, 1), 4);
+  assert.equal(mod.stepPlaybackRate(0.25, -1), 0.25);
+});
+
+test("formatShortTime and formatSeekHud produce concise timecode and seek HUD labels", () => {
+  assert.equal(mod.formatShortTime(0), "00:00.0");
+  assert.equal(mod.formatShortTime(59.54), "00:59.5");
+  assert.equal(mod.formatShortTime(65.96), "01:06.0");
+  assert.equal(mod.formatSeekHud(-5, 12.4), "⏪ -5s · 00:12.4");
+  assert.equal(mod.formatSeekHud(10, 32.5), "⏩ +10s · 00:32.5");
+  assert.equal(mod.formatSeekHud(1.5, 4.5), "⏩ +1.5s · 00:04.5");
+});
+
+test("VideoReviewOverlay renders fast-rewind, fast-forward, step selector, speed presets, keyboard seek, and press-and-hold seek", async () => {
+  const renderedNodes = [];
+  function fakeCreateElement(type, props, ...children) {
+    const node = { type, props: props || {}, children: children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false) };
+    renderedNodes.push(node);
+    return node;
+  }
+  let stateIdx = 0;
+  let refIdx = 0;
+  const states = [];
+  const refs = [];
+  const effectHandlers = [];
+  const windowListeners = new Map();
+  let loadedMod = null;
+  const win = {
+    __ModuleLoader__: {
+      load(spec) {
+        loadedMod = spec.factory((id) => {
+          if (id === "react") {
+            return {
+              createElement: fakeCreateElement,
+              Fragment: "Fragment",
+              useState(init) {
+                const idx = stateIdx++;
+                if (!(idx in states)) states[idx] = typeof init === "function" ? init() : init;
+                return [states[idx], (v) => { states[idx] = typeof v === "function" ? v(states[idx]) : v; }];
+              },
+              useEffect(fn) { effectHandlers.push(fn); },
+              useRef(init) {
+                const idx = refIdx++;
+                if (!(idx in refs)) refs[idx] = { current: init };
+                return refs[idx];
+              },
+              useCallback(fn) { return fn; },
+            };
+          }
+          return {};
+        });
+      },
+    },
+    location: { origin: "http://127.0.0.1:4100", protocol: "http:", hostname: "127.0.0.1" },
+    addEventListener(name, fn) {
+      if (!windowListeners.has(name)) windowListeners.set(name, []);
+      windowListeners.get(name).push(fn);
+    },
+    removeEventListener(name, fn) {
+      const list = windowListeners.get(name) || [];
+      windowListeners.set(name, list.filter((x) => x !== fn));
+    },
+  };
+  const sandbox = {
+    console,
+    Date,
+    Math,
+    Buffer,
+    ArrayBuffer,
+    DataView,
+    Float32Array,
+    Uint8Array,
+    URLSearchParams,
+    encodeURIComponent,
+    decodeURIComponent,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    fetch: () => Promise.resolve({ ok: false, json: async () => ({}) }),
+    window: win,
+    globalThis: null,
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(clientSrc, sandbox, { filename: "client.js" });
+
+  let OverlayComp = null;
+  loadedMod.apply({
+    slots: {
+      inject(_name, fn) { return fn(); },
+      register(meta, Comp) {
+        if (meta.name === "shell.overlay") OverlayComp = Comp;
+        return () => {};
+      },
+    },
+  });
+  assert.ok(OverlayComp, "shell.overlay component should register");
+  loadedMod.openVideoReview("/tmp/demo-review.mp4");
+  stateIdx = 0;
+  refIdx = 0;
+  OverlayComp();
+
+  const textOf = (n) => (typeof n === "string" || typeof n === "number" ? String(n) : (n?.children || []).map(textOf).join(""));
+  const buttons = renderedNodes.filter((n) => n.type === "button");
+  const rewindBtn = buttons.find((b) => textOf(b).includes("⏪ -5s"));
+  const forwardBtn = buttons.find((b) => textOf(b).includes("+5s ⏩"));
+  assert.ok(rewindBtn, "should render fast-rewind button (⏪ -5s)");
+  assert.ok(forwardBtn, "should render fast-forward button (+5s ⏩)");
+  assert.equal(typeof rewindBtn.props.onPointerDown, "function");
+  assert.equal(typeof forwardBtn.props.onPointerDown, "function");
+
+  const selects = renderedNodes.filter((n) => n.type === "select");
+  const stepSelect = selects.find((s) => s.props.title === "快进/快退步长");
+  const speedSelect = selects.find((s) => String(s.props.title || "").includes("播放倍速"));
+  assert.ok(stepSelect, "should render seek step selector");
+  assert.ok(speedSelect, "should render playback speed selector");
+  assert.equal(stepSelect.children.length, 6);
+  assert.equal(speedSelect.children.length, 9);
+
+  // Attach mock video element into videoRef (refs[2]: rootRef=0, stageRef=1, videoRef=2)
+  const mockVideo = {
+    currentTime: 20,
+    duration: 60,
+    paused: false,
+    playbackRate: 1,
+    pause() { this.paused = true; },
+    play() { this.paused = false; return Promise.resolve(); },
+  };
+  refs[2].current = mockVideo;
+
+  // Run effects to bind keyboard shortcuts
+  const cleanups = [];
+  for (const eff of effectHandlers) {
+    try {
+      const res = eff();
+      if (typeof res === "function") cleanups.push(res);
+    } catch {}
+  }
+  const keyHandlers = windowListeners.get("keydown") || [];
+  assert.ok(keyHandlers.length > 0, "should register keydown shortcut listener");
+  const dispatchKey = (ev) => {
+    const e = { preventDefault() {}, target: { tagName: "DIV" }, ...ev };
+    for (const fn of keyHandlers) fn(e);
+  };
+
+  // J / L preserve playing state and jump by default 5s
+  dispatchKey({ key: "j" });
+  assert.equal(mockVideo.currentTime, 15);
+  assert.equal(mockVideo.paused, false);
+  dispatchKey({ key: "l" });
+  assert.equal(mockVideo.currentTime, 20);
+  assert.equal(mockVideo.paused, false);
+
+  // Shift+Arrow jumps 5s, Alt+Arrow jumps 1s, Cmd+L is ignored
+  dispatchKey({ key: "ArrowRight", shiftKey: true });
+  assert.equal(mockVideo.currentTime, 25);
+  dispatchKey({ key: "ArrowLeft", altKey: true });
+  assert.equal(mockVideo.currentTime, 24);
+  dispatchKey({ key: "l", metaKey: true });
+  assert.equal(mockVideo.currentTime, 24);
+
+  // Shortcuts must not trigger inside INPUT/TEXTAREA
+  dispatchKey({ key: "l", target: { tagName: "TEXTAREA" } });
+  assert.equal(mockVideo.currentTime, 24);
+
+  // [ and ] adjust playback rate; Home and End jump to bounds
+  dispatchKey({ key: "]" });
+  assert.equal(mockVideo.playbackRate, 1.25);
+  dispatchKey({ key: "Home" });
+  assert.equal(mockVideo.currentTime, 0);
+  dispatchKey({ key: "End" });
+  assert.equal(mockVideo.currentTime, 60);
+
+  // Mouse click (detail > 0) does not double-seek after pointerDown; keyboard click (detail === 0) seeks
+  mockVideo.currentTime = 10;
+  forwardBtn.props.onPointerDown({ button: 0, pointerId: 1, preventDefault() {}, currentTarget: {} });
+  assert.equal(mockVideo.currentTime, 15);
+  forwardBtn.props.onPointerUp();
+  forwardBtn.props.onClick({ detail: 1 });
+  assert.equal(mockVideo.currentTime, 15);
+  forwardBtn.props.onClick({ detail: 0 });
+  assert.equal(mockVideo.currentTime, 20);
+
+  // Press-and-hold repeats continuously and stops cleanly on pointerUp
+  rewindBtn.props.onPointerDown({ button: 0, pointerId: 2, preventDefault() {}, currentTarget: {} });
+  assert.equal(mockVideo.currentTime, 15);
+  await new Promise((r) => setTimeout(r, 520));
+  rewindBtn.props.onPointerUp();
+  assert.ok(mockVideo.currentTime <= 10, `hold rewind should repeat beyond first step, got ${mockVideo.currentTime}`);
+  const afterRelease = mockVideo.currentTime;
+  await new Promise((r) => setTimeout(r, 220));
+  assert.equal(mockVideo.currentTime, afterRelease, "hold seek must stop after pointerUp");
+
+  for (const fn of cleanups) {
+    try { fn(); } catch {}
+  }
+});
