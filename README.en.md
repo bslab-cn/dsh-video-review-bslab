@@ -1,9 +1,38 @@
 # BSLab · Frame-Accurate Video Review, Markup & Voice-Note Workbench (`dsh-video-review-bslab`)
 
+[![npm version](https://img.shields.io/npm/v/dsh-video-review-bslab?style=flat-square&color=e5b869&label=npm)](https://www.npmjs.com/package/dsh-video-review-bslab)
+[![npm downloads](https://img.shields.io/npm/dm/dsh-video-review-bslab?style=flat-square&color=34d399&label=downloads)](https://www.npmjs.com/package/dsh-video-review-bslab)
+[![GitHub stars](https://img.shields.io/github/stars/bslab-cn/dsh-video-review-bslab?style=flat-square&color=60a5fa)](https://github.com/bslab-cn/dsh-video-review-bslab)
+[![License: MIT](https://img.shields.io/badge/license-MIT-8b5cf6?style=flat-square)](./LICENSE)
+
 > [简体中文](./README.md) | **English** | Website: [bslab.cn](https://bslab.cn)
 >
 > **Show your AI assistant the exact frame, region, and fix — without typing timestamps by hand.**  
 > A standalone video review workbench built for DeepSeek Harness (DSH): fast local Range 206 playback, frame-level markup (boxes, circles, arrows, freehand brush, numbered callouts), speech-to-text voice notes, 9:16 / 3:4 / 16:9 platform safe-zone overlays, A/B version comparison, audio loudness check & denoise, LUT color matching, structured revision export, and native AI tools for closed-loop video iteration.
+
+---
+
+## Visual Showcase
+
+![dsh-video-review-bslab live demo: frame markup and one-click AI revision handoff](https://raw.githubusercontent.com/bslab-cn/dsh-video-review-bslab/main/docs/assets/demo.gif)
+
+*Live demo: step to the exact frame, mark issues visually, and hand a structured revision sheet back to AI.*
+
+| Frame Markup & Safe-Zone Workbench | A/B Version Compare & EBU R128 Loudness |
+| :---: | :---: |
+| ![Video review workbench with frame markup and safe zones](https://raw.githubusercontent.com/bslab-cn/dsh-video-review-bslab/main/docs/assets/review-workbench.png) | ![A/B comparison slider with EBU R128 loudness and LUT matching](https://raw.githubusercontent.com/bslab-cn/dsh-video-review-bslab/main/docs/assets/ab-loudness.png) |
+| *Instant Range 206 playback, 9:16/3:4/16:9 guides & voice notes* | *Side-by-side wipe compare, loudness peak checks & LUT matching* |
+
+---
+
+## Why Use It? Traditional Revisions vs Closed-Loop Review
+
+| Dimension | Traditional Text Feedback | Closed-Loop Review (`dsh-video-review-bslab`) |
+| :--- | :--- | :--- |
+| **Pinpointing issues** | "Fix the hand around 3s" — ambiguous and error-prone | **Boxes, arrows & ①②③ callouts** saving raw + annotated PNGs |
+| **Logging notes** | Pausing constantly to type timecodes by hand | **Voice-note dictation** transcribed with millisecond timecodes |
+| **Verifying revisions** | Switching between two players to spot subtle changes | **A/B wipe compare** plus loudness inspection & LUT matching |
+| **Handing back to AI** | Manually screenshotting and pasting back into chat | **Native `video_review_state` tool** reads every annotation directly |
 
 ---
 

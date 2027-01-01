@@ -1,11 +1,40 @@
 # BSLab · 视频精审、逐帧圈选批注与语音打点工作台 (`dsh-video-review-bslab`)
 
+[![npm version](https://img.shields.io/npm/v/dsh-video-review-bslab?style=flat-square&color=e5b869&label=npm)](https://www.npmjs.com/package/dsh-video-review-bslab)
+[![npm downloads](https://img.shields.io/npm/dm/dsh-video-review-bslab?style=flat-square&color=34d399&label=downloads)](https://www.npmjs.com/package/dsh-video-review-bslab)
+[![GitHub stars](https://img.shields.io/github/stars/bslab-cn/dsh-video-review-bslab?style=flat-square&color=60a5fa)](https://github.com/bslab-cn/dsh-video-review-bslab)
+[![License: MIT](https://img.shields.io/badge/license-MIT-8b5cf6?style=flat-square)](./LICENSE)
+
 > **简体中文** | [English](./README.en.md) | 官网：[bslab.cn](https://bslab.cn)
 >
 > **让 AI 看懂你要改视频的哪一帧、哪一块、怎么改。**  
 > 专为 DeepSeek Harness (DSH) 打造的独立视频审片工作台：边看片边逐帧画红框 / 箭头 / 序号批注、按住说话语音转文字打点、9:16 / 3:4 / 16:9 平台安全区防遮挡、双版 A/B 同屏对比、音频响度体检与修音、色彩 LUT 匹配，一键导出带精确时间码与批注截图的结构化返修单，直接交回主对话驱动 AI 精准返修。
 >
 > **Frame-Accurate Video Review, Markup & Voice-Note Workbench for DeepSeek Harness (DSH)** — Draw boxes/arrows/numbered callouts on paused frames, dictate voice notes with speech-to-text, check 9:16/3:4/16:9 safe zones, A/B compare versions, run loudness/denoise & LUT color matching, and hand structured revision sheets directly back to your AI assistant.
+
+---
+
+## 效果演示
+
+![dsh-video-review-bslab 逐帧审片、圈选批注与一键回传返修单演示](https://raw.githubusercontent.com/bslab-cn/dsh-video-review-bslab/main/docs/assets/demo.gif)
+
+*实时动图：逐帧精播定位穿帮 → 画框标注 → 一键回传结构化 AI 返修单*
+
+| 逐帧圈选批注与安全区审片台 | 双版 A/B 同屏对比与 EBU R128 响度体检 |
+| :---: | :---: |
+| ![视频精审工作台，支持逐帧红框箭头序号批注与平台安全区](https://raw.githubusercontent.com/bslab-cn/dsh-video-review-bslab/main/docs/assets/review-workbench.png) | ![双版 A/B 对比滑块、EBU R128 响度体检与 LUT 色彩匹配](https://raw.githubusercontent.com/bslab-cn/dsh-video-review-bslab/main/docs/assets/ab-loudness.png) |
+| *毫秒级 Range 206 流播、9:16/3:4/16:9 安全区与语音打点* | *V1/V2 同屏卷帘对比、响度峰值达标检测与 LUT 匹配* |
+
+---
+
+## 为什么用它？传统改片 vs 闭环精审
+
+| 对比维度 | 传统发文字改片 | 闭环视频精审（`dsh-video-review-bslab`） |
+| :--- | :--- | :--- |
+| **定位穿帮** | “第 3 秒右上角手穿帮了”，AI 经常改错帧、改错位置 | **暂停即圈选红框 / 箭头 / ①②③**，自动双存原帧与标注帧 PNG |
+| **记录反馈** | 一边暂停一边手敲时间码和修改意见，思路频繁中断 | **边看边说语音打点**，16kHz WAV 直转文字并精确附带时间码与帧号 |
+| **验收新旧版** | 两个播放器来回切，看不出哪里变好、哪里退步 | **双版 A/B 同屏卷帘对比**，叠加响度体检与 LUT 色彩匹配 |
+| **交回 AI 返修** | 手动截图、整理文档再贴回聊天框 | **`video_review_state` 原生工具直读**，结构化返修单一键回传主对话 |
 
 ---
 
