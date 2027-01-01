@@ -12,7 +12,7 @@ window.__ModuleLoader__.load({
     const PREFS_KEY = "dsh-video-review:ui:v1";
     const DEFAULT_FPS = 24;
     const VIDEO_EXT_RE = /\.(?:mp4|m4v|mov|webm|mkv)$/i;
-    const ABS_VIDEO_RE = /(?:file:\/\/\/[^\s"'<>`)\]]+|(?:\/Users|\/Volumes|\/tmp|\/private\/tmp|\/opt|\/var|~)\/[^\s"'<>`)\],;，。；]+\.(?:mp4|m4v|mov|webm|mkv))/gi;
+    const ABS_VIDEO_RE = /(?:file:\/\/\/[^\s"'<>`)\]]+|(?:\/Users|\/Volumes|\/tmp|\/private\/tmp|\/opt|\/var|~)\/[^\s"'<>`)\],;，。；]+)\.(?:mp4|m4v|mov|webm|mkv)(?:[?#][^\s"'<>`)\]]*)?/gi;
 
     const COLORS = [
       { id: "red", value: "#ff3b30", label: "红" },
@@ -664,19 +664,86 @@ window.__ModuleLoader__.load({
       return "";
     }
 
-    function scanRecentVideoPathFromDom() {
-      if (typeof document === "undefined") return "";
-      const text = document.body?.innerText || "";
-      const matches = text.match(ABS_VIDEO_RE);
-      if (matches && matches.length) {
-        return matches[matches.length - 1].replace(/^file:\/\//i, "");
+    function normalizeScannedVideoPath(raw) {
+      if (!raw || typeof raw !== "string") return "";
+      let s = raw.trim();
+      if (!s) return "";
+      if (
+        (s.startsWith("<") && s.endsWith(">")) ||
+        (s.startsWith('"') && s.endsWith('"')) ||
+        (s.startsWith("'") && s.endsWith("'")) ||
+        (s.startsWith("`") && s.endsWith("`"))
+      ) {
+        s = s.slice(1, -1).trim();
       }
-      const links = [...document.querySelectorAll("a[href], [data-path], [data-file-path]")];
-      for (let i = links.length - 1; i >= 0; i--) {
-        const raw = links[i].getAttribute("data-path") || links[i].getAttribute("data-file-path") || links[i].getAttribute("href") || "";
-        if (VIDEO_EXT_RE.test(raw)) return raw.replace(/^file:\/\//i, "");
+      if (s.includes("path=")) {
+        try {
+          const base = typeof window !== "undefined" && window.location?.origin ? window.location.origin : "http://127.0.0.1";
+          const u = new URL(s, base);
+          const qPath = u.searchParams.get("path");
+          if (qPath) s = qPath.trim();
+        } catch {}
       }
-      return "";
+      s = s.split(/[?#]/, 1)[0];
+      if (/^file:\/\//i.test(s)) {
+        s = s.replace(/^file:\/\/(?:localhost)?(?=\/)/i, "");
+      }
+      try {
+        if (/%[0-9A-Fa-f]{2}/.test(s)) s = decodeURIComponent(s);
+      } catch {}
+      s = s.replace(/:(\d+)(?:[-–:]\d+)*$/, "").trim();
+      if (!s || !VIDEO_EXT_RE.test(s) || !isLikelyLocalMediaPath(s)) return "";
+      return s;
+    }
+
+    function extractVideoPathsFromDom(doc = typeof document !== "undefined" ? document : null) {
+      if (!doc) return [];
+      const linkPaths = [];
+      const textPaths = [];
+      const seen = new Set();
+      const pushUnique = (list, raw) => {
+        const p = normalizeScannedVideoPath(raw);
+        if (!p || seen.has(p)) return;
+        seen.add(p);
+        list.push(p);
+      };
+
+      try {
+        const links = [...(doc.querySelectorAll?.("a[href], [data-path], [data-file-path], [data-filepath], [data-local-path], [data-full-path], [data-abs-path]") || [])];
+        for (const el of links) {
+          if (el?.closest?.(`#${PORTAL_ID}`)) continue;
+          const candidates = [
+            el.getAttribute?.("data-path"),
+            el.getAttribute?.("data-file-path"),
+            el.getAttribute?.("data-filepath"),
+            el.getAttribute?.("data-local-path"),
+            el.getAttribute?.("data-full-path"),
+            el.getAttribute?.("data-abs-path"),
+            el.getAttribute?.("href"),
+          ];
+          for (const raw of candidates) {
+            if (raw) pushUnique(linkPaths, raw);
+          }
+        }
+      } catch {}
+
+      try {
+        const text = doc.body?.innerText || "";
+        const matches = text.match(ABS_VIDEO_RE);
+        if (matches && matches.length) {
+          for (const m of matches) pushUnique(textPaths, m);
+        }
+      } catch {}
+
+      return [...linkPaths, ...textPaths];
+    }
+
+    function scanRecentVideoPathFromDom(doc = typeof document !== "undefined" ? document : null) {
+      const all = extractVideoPathsFromDom(doc);
+      if (!all.length) return "";
+      const nonBuild = all.filter((p) => !/\/\.build\//i.test(p));
+      const pool = nonBuild.length ? nonBuild : all;
+      return pool[pool.length - 1];
     }
 
     // ---- Stream Info Cache (shared across plugins) ----
@@ -1377,7 +1444,8 @@ window.__ModuleLoader__.load({
     }
 
     function openVideoReview(videoPath, opts = {}) {
-      const explicitPath = typeof videoPath === "string" ? videoPath.trim() : "";
+      const rawExplicit = typeof videoPath === "string" ? videoPath.trim() : "";
+      const explicitPath = normalizeScannedVideoPath(rawExplicit) || rawExplicit;
       let targetPath = explicitPath;
       if (!targetPath) {
         const scanned = scanRecentVideoPathFromDom();
@@ -1477,6 +1545,7 @@ window.__ModuleLoader__.load({
         const [recSeconds, setRecSeconds] = useState(0);
         const [seekHud, setSeekHud] = useState("");
         const [hoverScrub, setHoverScrub] = useState(null);
+        const [loadError, setLoadError] = useState("");
 
         const rootRef = useRef(null);
         const stageRef = useRef(null);
@@ -1492,6 +1561,7 @@ window.__ModuleLoader__.load({
         const holdSeekRef = useRef(null);
         const audioRecRef = useRef(null);
         const recTimerRef = useRef(null);
+        const streamFallbackTriedRef = useRef(false);
 
         const activeVideoPath = shared.activeSlot === "B" && shared.comparePath ? shared.comparePath : shared.videoPath;
         const seekStep = SEEK_STEPS.includes(Number(prefs.seekStep)) ? Number(prefs.seekStep) : DEFAULT_PREFS.seekStep;
@@ -1650,6 +1720,8 @@ window.__ModuleLoader__.load({
           setLutRefPath("");
           setSeekHud("");
           setHoverScrub(null);
+          setLoadError("");
+          streamFallbackTriedRef.current = false;
           stopHoldSeek();
         }, [shared.videoPath, shared.note, shared.inTime, shared.outTime, stopHoldSeek]);
 
@@ -1659,11 +1731,25 @@ window.__ModuleLoader__.load({
 
         // Load videos & annotations when opened
         const loadVideos = useCallback(async () => {
+          const domVideos = extractVideoPathsFromDom().map((p) => ({
+            path: p,
+            fileName: baseNameOf(p),
+            projectName: "当前对话",
+          }));
+          let serverList = [];
           try {
             const res = await apiFetchJson("/videos");
-            const list = Array.isArray(res?.videos) ? res.videos : Array.isArray(res) ? res : [];
-            setVideos(list);
+            serverList = Array.isArray(res?.videos) ? res.videos : Array.isArray(res) ? res : [];
           } catch {}
+          const seen = new Set();
+          const merged = [];
+          for (const item of [...domVideos, ...serverList]) {
+            const p = typeof item === "string" ? item : item?.path;
+            if (!p || seen.has(p)) continue;
+            seen.add(p);
+            merged.push(item);
+          }
+          setVideos(merged);
         }, []);
 
         const loadAnnotations = useCallback(async (vp) => {
@@ -1687,6 +1773,8 @@ window.__ModuleLoader__.load({
         // Resolve direct Range 206 stream URL
         useEffect(() => {
           let cancelled = false;
+          setLoadError("");
+          streamFallbackTriedRef.current = false;
           if (!shared.open || !activeVideoPath) {
             setActiveSrc("");
             return;
@@ -2664,6 +2752,7 @@ window.__ModuleLoader__.load({
                   preload: "auto",
                   onLoadedMetadata: (e) => {
                     const v = e.currentTarget;
+                    setLoadError("");
                     setDuration(v.duration || 0);
                     v.playbackRate = playbackRate;
                     if (pendingSeekRef.current != null) {
@@ -2672,6 +2761,16 @@ window.__ModuleLoader__.load({
                     }
                     setCurrentTime(v.currentTime);
                     redrawCanvas();
+                  },
+                  onError: () => {
+                    const proxyUrl = apiUrl(`/media?path=${encodeURIComponent(activeVideoPath)}`);
+                    if (!streamFallbackTriedRef.current && activeSrc && activeSrc !== proxyUrl) {
+                      streamFallbackTriedRef.current = true;
+                      setActiveSrc(proxyUrl);
+                      notify("直连流加载失败，已自动切换代理流重试");
+                      return;
+                    }
+                    setLoadError(`无法加载视频：${baseNameOf(activeVideoPath) || activeVideoPath}（请确认文件存在且为浏览器支持的 MP4/MOV/WebM）`);
                   },
                   onTimeUpdate: (e) => {
                     const v = e.currentTarget;
@@ -2702,6 +2801,17 @@ window.__ModuleLoader__.load({
               onPointerUp: onCanvasPointerUp,
               onContextMenu: onCanvasContextMenu,
             }),
+            loadError && h(
+              "div",
+              { className: "dvr-empty", style: { position: "absolute", inset: 0, background: "rgba(10,12,18,0.88)", zIndex: 4, padding: 16, textAlign: "center" } },
+              h("div", { style: { color: "#fca5a5", fontWeight: 600 } }, loadError),
+              h(
+                "div",
+                { className: "dvr-row", style: { marginTop: 8, justifyContent: "center" } },
+                h("button", { type: "button", className: "dvr-btn dvr-btn--primary", onClick: () => { setLoadError(""); updateShared({ reloadSeq: sharedState.reloadSeq + 1 }); } }, "重新加载"),
+                h("button", { type: "button", className: "dvr-btn", onClick: () => { const s = scanRecentVideoPathFromDom(); if (s) openVideoReview(s); else notify("当前对话未扫描到视频路径"); } }, "扫描当前对话视频"),
+              ),
+            ),
             seekHud && h("div", { className: "dvr-seek-hud" }, seekHud),
           ),
           // Playback & Draw Controls
@@ -3090,6 +3200,9 @@ window.__ModuleLoader__.load({
     exports.openVideoReview = openVideoReview;
     exports.getSharedState = () => ({ ...sharedState });
     exports.resolveStreamUrlFromInfo = resolveStreamUrlFromInfo;
+    exports.normalizeScannedVideoPath = normalizeScannedVideoPath;
+    exports.extractVideoPathsFromDom = extractVideoPathsFromDom;
+    exports.scanRecentVideoPathFromDom = scanRecentVideoPathFromDom;
     exports.resampleLinear = resampleLinear;
     exports.encodeWav16kMono = encodeWav16kMono;
     exports.buildQuickDispatchPrompt = buildQuickDispatchPrompt;

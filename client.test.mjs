@@ -19,6 +19,7 @@ function loadClientExports() {
     DataView,
     Float32Array,
     Uint8Array,
+    URL,
     URLSearchParams,
     encodeURIComponent,
     decodeURIComponent,
@@ -185,6 +186,7 @@ test("apply(ctx) mounts header button and overlay via DSH slots.inject + slots.r
     DataView,
     Float32Array,
     Uint8Array,
+    URL,
     URLSearchParams,
     encodeURIComponent,
     decodeURIComponent,
@@ -374,6 +376,7 @@ test("VideoReviewOverlay renders fast-rewind, fast-forward, step selector, speed
     DataView,
     Float32Array,
     Uint8Array,
+    URL,
     URLSearchParams,
     encodeURIComponent,
     decodeURIComponent,
@@ -498,4 +501,57 @@ test("VideoReviewOverlay renders fast-rewind, fast-forward, step selector, speed
   for (const fn of cleanups) {
     try { fn(); } catch {}
   }
+});
+
+test("normalizeScannedVideoPath and DOM scan ignore non-video file:// links, decode CJK/middle-dot, and deprioritize .build", () => {
+  const mod = loadClientExports();
+
+  // Must reject non-video file:/// paths such as HTML preview pages
+  assert.equal(
+    mod.normalizeScannedVideoPath("file:///Users/leidai/Documents/2026叮当阅阅回忆/成片交付/四季影集/电影版/一起看.html"),
+    "",
+  );
+
+  // Must decode URL-encoded CJK + middle dot (·)
+  const encodedUrl =
+    "file:///Users/leidai/Documents/2026%E5%8F%AE%E5%BD%93%E9%98%85%E9%98%85%E5%9B%9E%E5%BF%86/%E6%88%90%E7%89%87%E4%BA%A4%E4%BB%98/%E5%9B%9B%E5%AD%A3%E5%BD%B1%E9%9B%86/%E7%94%B5%E5%BD%B1%E7%89%88/%E6%9C%89%E4%BD%A0%E4%BB%AC%E7%9A%84%E5%9B%9B%E5%AD%A3%C2%B7%E7%94%B5%E5%BD%B1%E7%89%88.mp4";
+  const expectedDecoded =
+    "/Users/leidai/Documents/2026叮当阅阅回忆/成片交付/四季影集/电影版/有你们的四季·电影版.mp4";
+  assert.equal(mod.normalizeScannedVideoPath(encodedUrl), expectedDecoded);
+
+  // Must extract path= query parameter from plugin media proxy URLs
+  assert.equal(
+    mod.normalizeScannedVideoPath(`/plugins/agy-link/media?path=${encodeURIComponent(expectedDecoded)}&raw=1`),
+    expectedDecoded,
+  );
+
+  // Simulate DOM containing an HTML file:/// link, a .build/ temp mp4 in text, and delivered mp4 anchors
+  const makeEl = (attrs, insidePortal = false) => ({
+    getAttribute: (k) => attrs[k] ?? null,
+    closest: (sel) => (insidePortal && sel.includes("dsh-video-review-portal") ? {} : null),
+  });
+  const fakeDoc = {
+    querySelectorAll: () => [
+      makeEl({ href: encodedUrl }),
+      makeEl({ href: "file:///Users/leidai/Documents/2026叮当阅阅回忆/成片交付/四季影集/电影版/一起看.html" }),
+      makeEl({ href: "file:///Users/leidai/Documents/ignored-inside-portal.mp4" }, true),
+    ],
+    body: {
+      innerText: [
+        "file:///Users/leidai/Documents/2026叮当阅阅回忆/成片交付/四季影集/电影版/一起看.html",
+        "/Users/leidai/Documents/2026叮当阅阅回忆/.build/烛光修复/试字幕.mp4",
+      ].join("\n"),
+    },
+  };
+
+  const all = Array.from(mod.extractVideoPathsFromDom(fakeDoc));
+  assert.deepEqual(all, [
+    expectedDecoded,
+    "/Users/leidai/Documents/2026叮当阅阅回忆/.build/烛光修复/试字幕.mp4",
+  ]);
+  assert.equal(mod.scanRecentVideoPathFromDom(fakeDoc), expectedDecoded);
+
+  // openVideoReview should also decode file:/// URL-encoded paths
+  mod.openVideoReview(encodedUrl);
+  assert.equal(mod.getSharedState().videoPath, expectedDecoded);
 });
